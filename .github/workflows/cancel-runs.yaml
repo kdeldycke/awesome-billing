@@ -8,4 +8,4 @@ name: ✂️ Cancel runs
 jobs:
 
   cancel-runs:
-    uses: kdeldycke/repomatic/.github/workflows/cancel-runs.yaml@a86e2f8a11ac500c56951e04d2b4bde002bff8f1 # v8.1.0
+    uses: kdeldycke/repomatic/.github/workflows/cancel-runs.yaml@60ca3369768603e6f9bd4fa20bb214b55628f88b # v8.3.1
