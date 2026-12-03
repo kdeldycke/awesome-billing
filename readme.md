@@ -496,6 +496,8 @@ Once issued, an invoice must be immutable.
 
 - [GOBL](https://github.com/invopop/gobl) - 💸 JSON Schema, Open Source Go library, global tax database, with conversion tools, all in one. Invopop sells a managed e-invoicing SaaS implementation on top of the open spec.
 
+- [Sorgera Services](https://services.sorgera.com/peppol/xml-validator) - Multi-jurisdiction online validator and PDF/A-3B converter for Peppol BIS 3.0/3.1, PINT, ZUGFeRD 2.5, XRechnung 3.0, Factur-X 1.09, and KSeF FA(3), with REST API and MCP support.
+
 ## Payments
 
 - [Whop](https://go.nli.one/billing) - Platform to accept payments, manage subscriptions and sell software, services or digital products worldwide, at competitive fees. Partner link: the sponsor of this list earns a commission from Whop, at no extra cost to you.
