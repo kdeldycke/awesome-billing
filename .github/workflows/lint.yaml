@@ -21,7 +21,7 @@ name: 🧹 Lint
 jobs:
 
   lint:
-    uses: kdeldycke/repomatic/.github/workflows/lint.yaml@a86e2f8a11ac500c56951e04d2b4bde002bff8f1 # v8.1.0
+    uses: kdeldycke/repomatic/.github/workflows/lint.yaml@f5a1fc2736b87f146466ad6f85729f484fb212d0 # v8.5.0
     secrets:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_R2_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID }}
