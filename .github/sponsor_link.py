@@ -11,23 +11,16 @@ without following the redirect, and compares the answer with `EXPECTED_LOCATION`
 
 Each check writes one JSON record to the `LOG_BRANCH` branch. A record is written
 once and never changed, so the branch history keeps a dated trail of every answer,
-the days the link behaved included. When the link stops redirecting as agreed, the
-script opens an issue, then comments on it each time the answer changes.
+the days the link behaved included.
+
+A step of the workflow manages the issue that reports a broken link. This script
+writes the issue body to the `--issue-body` file, and sets the `issue_action` and
+`issue_title` step outputs. That step passes them to `repomatic issue`, which opens
+the issue, rewrites its body on each failed check, and closes it when the link
+redirects as agreed again.
 
 Run it with `--dry-run` to probe the link and print the record without writing to
 GitHub.
-
-```{todo}
-Hand the issue to the `repomatic issue` command once a `repomatic` release ships it
-([kdeldycke/repomatic@5e7b5f7](https://github.com/kdeldycke/repomatic/commit/5e7b5f785cb8b86359597b4c7a240841d57d8e11))
-and `sync-repomatic` moves the pin past the cooldown. Make the script write the
-report and the verdict for the workflow, and add a step after it that runs
-`uvx 'repomatic==X.Y.Z' issue --title {title} --body-file {report}` with `--open` on a
-`changed` or `unreachable` verdict, and `--close` on `ok`. Then delete
-`GitHub.find_open_issue`, `GitHub.last_fingerprint` and `GitHub.report`. The issue
-then changes behavior: each failing run rewrites its body in place of a comment per
-change, and it closes when the link recovers.
-```
 """
 
 from __future__ import annotations
@@ -78,13 +71,9 @@ writes the records. It writes each record once and never changes it.
 Do not merge this branch.
 """
 
-ISSUE_MARKER = "<!-- sponsor-link-monitor -->"
-
+# `repomatic issue` finds the issue again by this exact title, so a new title opens a
+# new issue.
 ISSUE_TITLE = "Sponsor link `go.nli.one/billing` stopped redirecting as agreed"
-
-FINGERPRINT_MARKER = "<!-- sponsor-link-fingerprint: {} -->"
-
-FINGERPRINT_PATTERN = re.compile(r"<!-- sponsor-link-fingerprint: ([0-9a-f]+) -->")
 
 MONITOR_USER_AGENT = (
     "awesome-billing-sponsor-link-monitor/1"
@@ -453,6 +442,19 @@ def render_report(record: dict[str, Any], record_url: str | None) -> str:
     return "\n".join(lines) + "\n"
 
 
+def render_issue_body(record: dict[str, Any], report: str, log_url: str) -> str:
+    """Return the body of the issue that reports a broken link."""
+    return (
+        "The sponsor link in `readme.md` stopped redirecting to the agreed URL."
+        f" Verdict: `{record['verdict']}`.\n\n"
+        f"{report}\n"
+        f"The `{LOG_BRANCH}` branch holds the record of every check, the days the"
+        f" link behaved included: {log_url}\n\n"
+        "To stop sending readers through the sponsor's server, link the agreed"
+        " target in `readme.md` directly.\n"
+    )
+
+
 @dataclass(frozen=True)
 class GitHub:
     """The few REST API calls the monitor needs, made with the workflow token."""
@@ -471,6 +473,11 @@ class GitHub:
             api_url=os.environ.get("GITHUB_API_URL", "https://api.github.com"),
             server_url=os.environ.get("GITHUB_SERVER_URL", "https://github.com"),
         )
+
+    @property
+    def log_url(self) -> str:
+        """Return the URL of the commit history of `LOG_BRANCH`."""
+        return f"{self.server_url}/{self.repository}/commits/{LOG_BRANCH}"
 
     def call(
         self, method: str, path: str, payload: dict[str, Any] | None = None
@@ -546,67 +553,13 @@ class GitHub:
         )
         return str(result["content"]["html_url"])
 
-    def find_open_issue(self) -> dict[str, Any] | None:
-        """Return the open issue this monitor opened, if any."""
-        for page in range(1, 11):
-            issues = self.call("GET", f"/issues?state=open&per_page=100&page={page}")
-            for issue in issues:
-                if "pull_request" not in issue and ISSUE_MARKER in (
-                    issue.get("body") or ""
-                ):
-                    return dict(issue)
-            if len(issues) < 100:
-                break
-        return None
 
-    def last_fingerprint(self, issue: dict[str, Any]) -> str | None:
-        """Return the fingerprint the issue thread reported last."""
-        texts = [issue.get("body") or ""]
-        for page in range(1, 11):
-            comments = self.call(
-                "GET", f"/issues/{issue['number']}/comments?per_page=100&page={page}"
-            )
-            texts.extend(comment.get("body") or "" for comment in comments)
-            if len(comments) < 100:
-                break
-        found = FINGERPRINT_PATTERN.findall("\n".join(texts))
-        return found[-1] if found else None
-
-    def report(self, record: dict[str, Any], record_url: str | None) -> str | None:
-        """Open or update the issue, and return its URL when this run wrote to it."""
-        issue = self.find_open_issue()
-        verdict = record["verdict"]
-        if issue is None and verdict == "ok":
-            return None
-        report = render_report(record, record_url)
-        marker = FINGERPRINT_MARKER.format(record["fingerprint"])
-        if issue is None:
-            history = f"{self.server_url}/{self.repository}/commits/{LOG_BRANCH}"
-            body = (
-                f"{ISSUE_MARKER}\nThe sponsor link in `readme.md` stopped"
-                f" redirecting to the agreed URL. Verdict: `{verdict}`.\n\n"
-                f"{report}\n"
-                f"The `{LOG_BRANCH}` branch holds the record of every check,"
-                f" the days the link behaved included: {history}\n\n"
-                "To stop sending readers through the sponsor's server, link the"
-                " agreed target in `readme.md` directly.\n\n"
-                f"{marker}\n"
-            )
-            created = self.call("POST", "/issues", {"title": ISSUE_TITLE, "body": body})
-            return str(created["html_url"])
-        if self.last_fingerprint(issue) == record["fingerprint"]:
-            return None
-        intro = (
-            "The link redirects to the agreed URL again."
-            if verdict == "ok"
-            else f"The link answers differently. Verdict: `{verdict}`."
-        )
-        comment = self.call(
-            "POST",
-            f"/issues/{issue['number']}/comments",
-            {"body": f"{intro}\n\n{report}\n{marker}\n"},
-        )
-        return str(comment["html_url"])
+def write_step_output(name: str, value: str) -> None:
+    """Set the step output `name` when running in GitHub Actions."""
+    output_path = os.environ.get("GITHUB_OUTPUT")
+    if output_path:
+        with Path(output_path).open("a", encoding="UTF-8") as output:
+            output.write(f"{name}={value}\n")
 
 
 def write_step_summary(text: str) -> None:
@@ -618,12 +571,17 @@ def write_step_summary(text: str) -> None:
 
 
 def main() -> int:
-    """Check the link, record the answer, and report a broken agreement."""
+    """Check the link, record the answer, and prepare the issue for the workflow."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Probe the link and print the record, without writing to GitHub.",
+    )
+    parser.add_argument(
+        "--issue-body",
+        type=Path,
+        help="File to write the body of the issue that reports a broken link to.",
     )
     args = parser.parse_args()
 
@@ -644,15 +602,15 @@ def main() -> int:
         record_url = github.write_record(record)
     except (OSError, KeyError, ValueError) as error:
         failures.append(f"Writing the record to {LOG_BRANCH} failed: {error}")
-    issue_url = None
-    try:
-        issue_url = github.report(record, record_url)
-    except (OSError, KeyError, ValueError) as error:
-        failures.append(f"Updating the issue failed: {error}")
 
     report = render_report(record, record_url)
-    if issue_url:
-        report += f"- Issue: {issue_url}\n"
+    if args.issue_body:
+        args.issue_body.write_text(
+            render_issue_body(record, report, github.log_url), encoding="UTF-8"
+        )
+    # `repomatic issue` takes the action as its `--open` or `--close` flag.
+    write_step_output("issue_action", "close" if record["verdict"] == "ok" else "open")
+    write_step_output("issue_title", ISSUE_TITLE)
     print(report)
     write_step_summary(report)
     if record["verdict"] != "ok":

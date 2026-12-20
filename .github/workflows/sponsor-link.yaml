@@ -28,7 +28,7 @@ jobs:
     permissions:
       # Commit each record to the sponsor-link-log branch.
       contents: write
-      # Open or update the issue that reports a broken redirect.
+      # Open, update or close the issue that reports a broken redirect.
       issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,6 +38,19 @@ jobs:
         with:
           version: "0.13.6"
       - name: Check the sponsor link redirect
+        id: check
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: uv --no-progress run --script .github/sponsor_link.py
+        run: uv --no-progress run --script .github/sponsor_link.py --issue-body "$RUNNER_TEMP/sponsor-link-issue.md"
+      - name: Open, update or close the sponsor link issue
+        # A broken link fails the check above, so this step also runs after a failure. It skips a run whose check
+        # set no action: a crash, or a readme that no longer links the sponsor.
+        if: ${{ !cancelled() && steps.check.outputs.issue_action }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_ACTION: ${{ steps.check.outputs.issue_action }}
+          ISSUE_TITLE: ${{ steps.check.outputs.issue_title }}
+        run: >
+          uvx --no-progress --exclude-newer-package repomatic=P0D 'repomatic==8.6.0' issue
+          --"$ISSUE_ACTION" --title "$ISSUE_TITLE" --body-file "$RUNNER_TEMP/sponsor-link-issue.md"
+          --close-comment "The sponsor link redirects to the agreed URL again."
